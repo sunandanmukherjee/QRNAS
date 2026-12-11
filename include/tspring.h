@@ -8,6 +8,7 @@
 
 class TSpring: public TNonbond
 {
+  friend class TSystem;
   private:
     BondParam bpBondInfo;
 

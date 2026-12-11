@@ -45,22 +45,27 @@ The QRNAS source code is provided as a standard tar.gz archive file. The file ca
 
 The above command will create a new directory named QRNAS and extract the source inside it. 
 
-### 2.1.3 Compiling QRNAs in sequential mode
+### 2.1.3 Compiling QRNAS
 
-Although the default behavior of make command is to compile QRNAS in sequential mode (in this mode, it can run using only one processor at a time), it is also possible to compile QRNAS in parallel mode (see section 2.1.4). 
-
-The QRNAS directory contains all source codes, data directory and other files necessary for compilation and running of QRNAS. After extracting the files as mentioned in 2.1.2 the QRNAS can be compiled by entering the directory and running make command. All the sources will be compiled automatically to generate the binary file QRNAS.
+The QRNAS directory contains all source codes, data directory and other files necessary for compilation and running of QRNAS. After extracting the files as mentioned in 2.1.2 the QRNAS can be compiled by entering the directory and running make command. All the sources will be compiled automatically to generate the binary file QRNA.
 
   	$ cd QRNAS
   	$ make
 
+A C++17 compiler is required (g++ 7 or newer, or clang 5 or newer). By default, QRNAS is compiled in parallel mode (see section 2.1.4) and optimized for the processor of the machine on which it is compiled (`-march=native`). On processors with AVX-512, this enables additional fast kernels for electrostatics.
 
+### 2.1.4 Build variants
 
-### 2.1.4 Compiling QRNAS in parallel mode
+All energy and gradient calculations (electrostatics, van der Waals, covalent terms) are parallelized with OpenMP. The following variants are available:
 
-Calculations of electrostatic interactions in QRNAS are written with the POSIX thread (pthread) library support. This allows the program to  the compiled with parallel computing support, which make use of multiple processors at the same time. In order to use this feature, the QRNAS program needs to be compiled in a parallel mode. This can be done by using the Makefile by running the following command:
-	
-	$ make parallel
+	$ make parallel              # default: multithreaded, optimized for this machine
+	$ make sequential            # single-threaded, optimized for this machine
+	$ make portable              # multithreaded, runs on any processor of the same architecture
+	$ make portable-sequential   # single-threaded, runs on any processor, no OpenMP needed
+
+Use `portable` if the binary is to be copied to other machines. On macOS, Apple's compiler does not support OpenMP out of the box: use `make sequential` (or install libomp, or g++ from Homebrew).
+
+The number of threads can be set with NUMTHREADS in the config file (section 3.2) or with the OMP_NUM_THREADS environment variable. By default, it is chosen automatically from the number of processor cores and the size of the system. Results do not depend on the number of threads.
 
 ### 2.1.5 Setting up environment variables for QRNAS
 
@@ -148,9 +153,8 @@ QRNAS optimization can be run using customized parameters (altering the default 
 				# (In most cases these parameters are not recommended
 				# to be altered)
 
-	#NUMTHREADS  2  	# Number of threads (parallel builds only!); by default 4
+	#NUMTHREADS  2  	# Number of threads (parallel builds only!); by default automatic
 				# Takes no effect in sequential builds of QRNA.
-				# Only calculations of electrostatics are currently parallelized.
 
 	#BLOWGUARD  0   	# Protection against explosion due to high stress; by default ON
 				# It slows the minimization!

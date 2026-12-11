@@ -2,10 +2,6 @@
 #ifndef  TMOLECULE_H
 #define  TMOLECULE_H
 
-#ifndef  SEQUENTIAL
-  #include <pthread.h>
-#endif /*SEQUENTIAL*/
-
 #include <iostream>	
 #include <fstream>
 #include <istream>
@@ -37,6 +33,7 @@
 
 class TMolecule
 {
+  friend class TSystem;
   private:
     std::vector<TAtom>   Atoms;		// Table that contains descr. of atoms in molecule
     std::list<TBond>     Bonds;		// All bonds in molecule
@@ -46,21 +43,28 @@ class TMolecule
     std::list<TPosRestr> PosRestrs;     // Positional restraints
     
     mutable std::vector<std::vector<char> > vvContacts;	// Atoms' contacts within given molecule
-    static std::vector<
-             std::pair<
-               std::list<TElectr>::const_iterator, std::list<TElectr>::const_iterator> > IteratorsPARALLEL;
-    
-#ifndef  SEQUENTIAL
-    static pthread_mutex_t mutexPARALLEL;
-    static double dElectrEnergyPARALLEL;
-#endif /*SEQUENTIAL*/
-    
+
 /********************************************************************************
- * Static member TMolecule::Nonbond is a std::vector where pairs of atoms 
- * are stored (ones that interact in non-covalent way). It is static, so
- * common for all molecules.
+ * Electrostatics act between ALL pairs of atoms, except pairs within one
+ * molecule that are separated by 1 or 2 bonds (excluded), while pairs
+ * separated by 3 bonds (1-4) are scaled down by 1.2. Storing all O(N^2) pairs
+ * is not needed (see TSystem): only the sparse list of these exceptions is kept.
  ********************************************************************************/
-    static std::list<TElectr>   Electros;
+  public:
+    struct TElecException
+    {
+      TAtom* patAtom1;
+      TAtom* patAtom2;
+      bool   bScaled14;	// true: 1-4 pair (scaled by 1/1.2); false: excluded pair
+    };
+  private:
+    static std::vector<TElecException> ElecExceptions;
+    static unsigned long long ullNumElectros;	// Number of electrostatic pairs (for reporting)
+
+/********************************************************************************
+ * Static members below store pairs/groups of atoms that interact in
+ * a non-covalent way. They are static, so common for all molecules.
+ ********************************************************************************/
     static std::list<TLennard>  Lennards;
     static std::list<THBond>    HBonds;
     static std::list<TSpring>   Springs;
@@ -129,12 +133,11 @@ class TMolecule
     TMolecule(): Atoms(), Bonds(), Angles(), Dihedrals(), Impropers(), vvContacts() {}
     TMolecule(const TMolecule& _moMol);		// Dummy copy constructor, never use it! See body for details.
     
-    void CalcBornRadii();
     bool bRead( std::istream& _isIn);
     bool bWrite(std::ostream& _osOut_) const;
     bool bEmpty() const;
     unsigned int uGetNumberOfAtoms() const;    
-    static unsigned int uGetNumberOfElectros();
+    static unsigned long long uGetNumberOfElectros();
     static unsigned int uGetNumberOfLennards();
     static unsigned int uGetNumberOfHBonds();
     static unsigned int uGetNumberOfSprings();
@@ -151,28 +154,7 @@ class TMolecule
 				     
     static bool bMakeBasePairs();
 
-    void   CalcCovalentGradients();
-    bool   bClearGradients();
-    double dCalcCovalentEnergy(double& _dMolEnergy_) const;
-    double dCalcBondsEnergy() const;
-    double dCalcAnglesEnergy() const;
-    double dCalcDihedralsEnergy() const;
-    double dCalcImpropersEnergy() const;
-    double dCalcPosRestrEnergy() const;
-   
-    void   Shift(double _dFactor);
-    double dAllVectorsNorm();
-
-    static bool   bCalcNonbondGradients();
-#ifdef SEQUENTIAL
-    static double dCalcNonbondEnergy(double& _dMolEnergy_);
-#endif /*SEQUENTIAL*/
-    
-#ifndef SEQUENTIAL
-    static double dCalcNonbondEnergyPARALLEL(double& _dMolEnergy_);
-    static bool bMakeIteratorsPARALLEL();
-    static void* pvCalcIntervalEnergyPARALLEL(void* arg);
-#endif /*SEQUENTIAL*/
+    // Energies and gradients are evaluated by TSystem (tsystem.h), which works on a flat copy of all of the above.
 };
 
 #endif /*TMOLECULE_H*/

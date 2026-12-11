@@ -8,6 +8,7 @@
 
 class TLennard: public TNonbond
 {
+  friend class TSystem;
   private:
     LJParam LJInfo;
   

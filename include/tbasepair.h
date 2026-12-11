@@ -18,6 +18,7 @@
 
 class TBasePair
 {
+  friend class TSystem;
   public:
     static const double dThreshold;	// - When possible base pair is a true base pair? 
 				        // - When its energy is < dThreshold!

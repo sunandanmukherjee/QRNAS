@@ -123,8 +123,12 @@ namespace Textutils
 
 //---------------------------------------------------------------------------------------------------
   bool bFileExists(const std::string& _sFileName)
-  {
-    return (std::ifstream(_sFileName.c_str()) != NULL);
+  {// Results are cached: QRNA asks about the same (forcefield) files over and over.
+    static std::map<std::string, bool> Cache;
+    std::map<std::string, bool>::iterator I = Cache.find(_sFileName);
+    if(I == Cache.end()) 
+      I = Cache.insert(std::make_pair(_sFileName, !std::ifstream(_sFileName.c_str()).fail())).first;
+    return I->second;
   }
   
 //---------------------------------------------------------------------------------------------------

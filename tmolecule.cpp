@@ -1,18 +1,14 @@
 #include "tmolecule.h"
 
-std::list<TElectr>   TMolecule::Electros;
+#include <algorithm>
+
+std::vector<TMolecule::TElecException> TMolecule::ElecExceptions;
+unsigned long long   TMolecule::ullNumElectros = 0ull;
 std::list<TLennard>  TMolecule::Lennards;
 std::list<THBond>    TMolecule::HBonds;
 std::list<TSpring>   TMolecule::Springs;
 std::list<TBasePair> TMolecule::BasePairs;
 
-std::vector<std::pair<
-  std::list<TElectr>::const_iterator, std::list<TElectr>::const_iterator> > TMolecule::IteratorsPARALLEL;
-
-#ifndef SEQUENTIAL
-  pthread_mutex_t TMolecule::mutexPARALLEL = PTHREAD_MUTEX_INITIALIZER;
-  double TMolecule::dElectrEnergyPARALLEL;
-#endif /*SEQUENTIAL*/
 //---------------------------------------------------------------------------------------------------
 TMolecule::TMolecule(const TMolecule& _moMol)
 {
@@ -60,7 +56,7 @@ bool TMolecule::bMakeIntraBonds(std::map<std::string, int>& AtomContentMap,
   {
     std::ifstream ifsIn((TConsts::BONDSDIR+ResSequence[j].second+".bnd").c_str());
     
-    if(ifsIn != NULL)
+    if(!ifsIn.fail())
     {
       std::string sBondLine;
       while(std::getline(ifsIn, sBondLine))
@@ -145,7 +141,7 @@ bool TMolecule::bMakeIntraAngles(std::map<std::string, int>& AtomContentMap,
   {
     std::ifstream in((TConsts::ANGLEDIR+ResSequence[j].second+".angl").c_str());
     
-    if(in != NULL)
+    if(!in.fail())
     {
       std::string sAnglLine;
       while(std::getline(in, sAnglLine))
@@ -198,12 +194,31 @@ bool TMolecule::bMakeInterAngles(std::map<std::string, int>& AtomContentMap,
   if(TConsts::TALKATIVE > 0) std::clog << "Building interresidual angles..." << std::endl;
   TConsts::iAnglesInit();
 
+  /*************************************************************************************
+   * bAddAngle(I, J) can only add an angle if bonds I and J share an atom. So, instead
+   * of trying all bonds J, only bonds that contain an atom of I are tried, in the
+   * same order as in Bonds (so the result is the same as for the full search).
+   *************************************************************************************/
+  std::vector<TBond*> BondPtrs;
+  std::map<const TAtom*, std::vector<unsigned int> > BondsOfAtom;
+  for(std::list<TBond>::iterator J = Bonds.begin(); J != Bonds.end(); ++J)
+  {
+    BondsOfAtom[J->patAtom1].push_back(BondPtrs.size());
+    if(J->patAtom2 != J->patAtom1) BondsOfAtom[J->patAtom2].push_back(BondPtrs.size());
+    BondPtrs.push_back(&(*J));
+  }
+
   for(std::list<TBond>::iterator I = Bonds.begin(); I != Bonds.end(); ++I)
   {
     if(I->patAtom1->sGetResIdent() != I->patAtom2->sGetResIdent())  // Interresidual bond - a good source of interresidual angles.
-    for(std::list<TBond>::iterator J = Bonds.begin(); J != Bonds.end(); ++J)
     {
-      bAddAngle(*I, *J);
+      std::vector<unsigned int> Cand(BondsOfAtom[I->patAtom1]);
+      const std::vector<unsigned int>& Cand2 = BondsOfAtom[I->patAtom2];
+      Cand.insert(Cand.end(), Cand2.begin(), Cand2.end());
+      std::sort(Cand.begin(), Cand.end());
+      Cand.erase(std::unique(Cand.begin(), Cand.end()), Cand.end());
+      for(unsigned int k = 0; k < Cand.size(); ++k)
+	bAddAngle(*I, *BondPtrs[Cand[k]]);
     }
   }
 
@@ -280,7 +295,7 @@ bool TMolecule::bMakeIntraDihedrals(std::map<std::string, int>& AtomContentMap,
   {
     std::ifstream ifsIn((TConsts::DIHEDDIR+ResSequence[j].second+".dihd").c_str());
     
-    if(ifsIn != NULL)
+    if(!ifsIn.fail())
     {
       std::string sDihLine;
       while(std::getline(ifsIn, sDihLine))
@@ -337,18 +352,34 @@ bool TMolecule::bMakeInterDihedrals(std::map<std::string, int>& AtomContentMap,
   
   TConsts::iDihedralsInit();
   
+  /*************************************************************************************
+   * bAddDihedral(L, M) can only add a dihedral if the middle atom of L is the first or
+   * the last atom of M. So, instead of trying all angles M, only such angles are tried,
+   * in the same order as in Angles (so the result is the same as for the full search).
+   *************************************************************************************/
+  std::vector<TAngle*> AnglePtrs;
+  std::map<const TAtom*, std::vector<unsigned int> > AnglesWithEndAtom;
+  for(std::list<TAngle>::iterator M = Angles.begin(); M != Angles.end(); ++M)
+  {
+    AnglesWithEndAtom[M->patAtom1].push_back(AnglePtrs.size());
+    if(M->patAtom3 != M->patAtom1) AnglesWithEndAtom[M->patAtom3].push_back(AnglePtrs.size());
+    AnglePtrs.push_back(&(*M));
+  }
+
   for(std::list<TBond>::iterator K = Bonds.begin(); K != Bonds.end(); ++K)
   {
     if(K->patAtom1->sGetResIdent() != K->patAtom2->sGetResIdent())  // Interresidual bond - a good source of interresidual dihedrals.
     {
-      for(std::list<TAngle>::iterator L = Angles.begin(); L != Angles.end(); ++L)
+      for(unsigned int l = 0; l < AnglePtrs.size(); ++l)
       {
+	TAngle* L = AnglePtrs[l];
 	if(L->bContains(*K))
 	{
-	  for(std::list<TAngle>::iterator M = Angles.begin(); M != Angles.end(); ++M)
-	    if(!(M->bContains(*K))) bAddDihedral(*L, *M);
-	  for(std::list<TAngle>::iterator M = Angles.begin(); M != L; ++M)
-	    if(M->bContains(*K)) bAddDihedral(*L, *M);
+	  const std::vector<unsigned int>& Cand = AnglesWithEndAtom[L->patAtom2];
+	  for(unsigned int k = 0; k < Cand.size(); ++k)
+	    if(!(AnglePtrs[Cand[k]]->bContains(*K))) bAddDihedral(*L, *AnglePtrs[Cand[k]]);
+	  for(unsigned int k = 0; k < Cand.size() && Cand[k] < l; ++k)
+	    if(AnglePtrs[Cand[k]]->bContains(*K)) bAddDihedral(*L, *AnglePtrs[Cand[k]]);
 	}
       }
     }
@@ -442,7 +473,7 @@ bool TMolecule::bMakeIntraImpropers(std::map<std::string, int>& AtomContentMap,
   {
     std::ifstream ifsIn((TConsts::IMPRODIR+ResSequence[j].second+".impr").c_str());
     
-    if(ifsIn != NULL)
+    if(!ifsIn.fail())
     {
       std::string sImprLine;
       while(std::getline(ifsIn, sImprLine))
@@ -510,29 +541,41 @@ bool TMolecule::bMakeElectrosAndLennardsWithin()
   bool bRetVal = true;
 
   for(unsigned int i = 0; i < vvContacts.size(); ++i)
-    for(unsigned int j = i+1; j < vvContacts[i].size(); ++j)
+  {
+    const std::vector<char>& vRow = vvContacts[i];
+    for(unsigned int j = i+1; j < vRow.size(); ++j)
     {
-      if(vvContacts[i][j] >= 3)
+      if(vRow[j] >= 3)
       {
-	TElectr elToAdd  = elMakeElectrPair(Atoms[i], Atoms[j]);
-	TLennard ljToAdd = ljMakeLJPair(    Atoms[i], Atoms[j]); 
-	
-	if(vvContacts[i][j] == 3)
-	{
-	  elToAdd.Scale14();
-	  ljToAdd.Scale14();
-	}
-	
+	// Electrostatics: every such pair interacts. TSystem evaluates them on the fly,
+	// so only 1-4 pairs (scaled) need to be remembered.
 	if(TConsts::ELECTR)
-	  Electros.push_back(elToAdd);
+	{
+	  ++ullNumElectros;
+	  if(vRow[j] == 3)
+	  {
+	    TElecException exc = {&Atoms[i], &Atoms[j], true};
+	    ElecExceptions.push_back(exc);
+	  }
+	}
 	
 	// Now follows magic ass-factor of 5: (the same one appears in bMakeElectrosAndLennardsExtern()).
 	// It gives us some margin when seeking Lennard-Jones-bound atom pairs.
 	if(TConsts::VANDERWAALS)
-	  if(ljToAdd.dLength_SQR() < TConsts::CUTOFF_SQR + 5.)
-	    Lennards.push_back(ljToAdd);	  
+	  if(dDistance_SQR(Atoms[i], Atoms[j]) < TConsts::CUTOFF_SQR + 5.)
+	  {
+	    TLennard ljToAdd = ljMakeLJPair(Atoms[i], Atoms[j]); 
+	    if(vRow[j] == 3) ljToAdd.Scale14();
+	    Lennards.push_back(ljToAdd);
+	  }
+      }
+      else if(TConsts::ELECTR)	// Separated by 1 or 2 bonds: no electrostatics.
+      {
+	TElecException exc = {&Atoms[i], &Atoms[j], false};
+	ElecExceptions.push_back(exc);
       }
     }
+  }
   
   return bRetVal;
 }
@@ -541,16 +584,25 @@ bool TMolecule::bMakeHBondsWithin()
 {
   bool bRetVal = true;
 
-  for(unsigned int i = 0; i < vvContacts.size(); ++i)		// Possible hydrogen donors.
-    for(unsigned int j = 0; j < vvContacts[i].size(); ++j)	// Possible hydrogen acceptors.
+  const unsigned int N = vvContacts.size();
+  std::vector<char> vIsAcceptor(N);
+  for(unsigned int j = 0; j < N; ++j) vIsAcceptor[j] = Textutils::bIsHydrogenAcceptor(Atoms[j].sGetType());
+
+  for(unsigned int i = 0; i < N; ++i)		// Possible hydrogen donors.
+  {
+    if(!Textutils::bIsHydrogenDonor(Atoms[i].sGetType())) continue;
+    
+    std::vector<unsigned int> vParents;		// Possible hydrogen 'parents', i.e. P-D...A
+    for(unsigned int k = 0; k < N; ++k)
+      if(vvContacts[i][k] == 1) vParents.push_back(k);
+    
+    for(unsigned int j = 0; j < N; ++j)	// Possible hydrogen acceptors.
     {
-      if(Textutils::bIsHydrogenDonor(Atoms[i].sGetType())    && 
-	 Textutils::bIsHydrogenAcceptor(Atoms[j].sGetType()) && 
-	 vvContacts[i][j] == 4)
+      if(vIsAcceptor[j] && vvContacts[i][j] == 4)
       {
-	for(unsigned int k = 0; k < vvContacts[i].size(); ++k)	// Possible hydrogen 'parents', i.e. P-D...A
+	for(unsigned int kk = 0; kk < vParents.size(); ++kk)
 	{
-	  if(vvContacts[i][k] == 1)
+	  const unsigned int k = vParents[kk];
 	  {
 	    THBond hbTemp(Atoms[k], Atoms[i], Atoms[j]);
 	    if(hbTemp.dCalcEnergy() < THBond::dThreshold)	// Energy threshold for a hydrogen bond.
@@ -570,6 +622,7 @@ bool TMolecule::bMakeHBondsWithin()
 	}
       }
     }
+  }
     
   return bRetVal;
 }
@@ -578,16 +631,17 @@ bool TMolecule::bMakeHBondsWithin()
 bool TMolecule::bMakeElectrosAndLennardsExtern(TMolecule& _molMol1, TMolecule& _molMol2)
 {
   bool bRetVal = true;
+  // All interchain pairs interact electrostatically (evaluated on the fly by TSystem).
+  if(TConsts::ELECTR)
+    ullNumElectros += (unsigned long long)_molMol1.Atoms.size() * (unsigned long long)_molMol2.Atoms.size();
+
+  if(TConsts::VANDERWAALS)
   for(unsigned int i = 0; i < _molMol1.Atoms.size(); ++i)
     for(unsigned int j = 0; j < _molMol2.Atoms.size(); ++j)
     {
-      if(TConsts::ELECTR) 
-	TMolecule::Electros.push_back(elMakeElectrPair(_molMol1.Atoms[i], _molMol2.Atoms[j]));    
-					      
       // Now magic constant of 10 follows: (its another occurrence is in bMakeElectrosAndLennardsWithin()).
       // It gives us some margin when defining Lennard-Jones-bound atom pairs.
-      if(TConsts::VANDERWAALS) 
-	if(dDistance_SQR(_molMol1.Atoms[i], _molMol2.Atoms[j]) < TConsts::CUTOFF_SQR + 10.)
+      if(dDistance_SQR(_molMol1.Atoms[i], _molMol2.Atoms[j]) < TConsts::CUTOFF_SQR + 10.)
 	  TMolecule::Lennards.push_back(ljMakeLJPair(_molMol1.Atoms[i], _molMol2.Atoms[j]));	  
     }
   
@@ -598,39 +652,60 @@ bool TMolecule::bMakeElectrosAndLennardsExtern(TMolecule& _molMol1, TMolecule& _
 bool TMolecule::bMakeHBondsExtern(TMolecule& _molMol1, TMolecule& _molMol2)
 {
   bool bRetVal = true;
+  
+  // Precomputed donor/acceptor flags and, for every donor, its bonded 'parents' in the order of Bonds.
+  TMolecule* Mols[2] = {&_molMol1, &_molMol2};
+  std::vector<char> vIsDonor[2], vIsAcceptor[2];
+  std::vector<std::vector<TAtom*> > vParents[2];
+  for(int m = 0; m < 2; ++m)
+  {
+    const unsigned int N = Mols[m]->Atoms.size();
+    vIsDonor[m].resize(N);
+    vIsAcceptor[m].resize(N);
+    vParents[m].resize(N);
+    for(unsigned int i = 0; i < N; ++i)
+    {
+      vIsDonor[m][i]    = Textutils::bIsHydrogenDonor(   Mols[m]->Atoms[i].sGetType());
+      vIsAcceptor[m][i] = Textutils::bIsHydrogenAcceptor(Mols[m]->Atoms[i].sGetType());
+    }
+    TAtom* const patFirst = N ? &(Mols[m]->Atoms[0]) : NULL;
+    // Same rule as a scan over Bonds: a bond (A1,A2) makes A2 the parent of A1, or else A1 the parent of A2.
+    for(std::list<TBond>::iterator K = Mols[m]->Bonds.begin(); K != Mols[m]->Bonds.end(); ++K)
+    {
+      if(K->patAtom1 >= patFirst && K->patAtom1 < patFirst + N) 
+	vParents[m][K->patAtom1 - patFirst].push_back(K->patAtom2);
+      if(K->patAtom2 >= patFirst && K->patAtom2 < patFirst + N && K->patAtom1 != K->patAtom2) 
+	vParents[m][K->patAtom2 - patFirst].push_back(K->patAtom1);
+    }
+  }
+  
   for(unsigned int i = 0; i < _molMol1.Atoms.size(); ++i)
     for(unsigned int j = 0; j < _molMol2.Atoms.size(); ++j)
     {
       TAtom *patDonor    = NULL,
 	    *patAcceptor = NULL;
-      TMolecule* pmolDonor = NULL;
+      const std::vector<TAtom*>* pvParents = NULL;
       
-      if(     Textutils::bIsHydrogenDonor(_molMol1.Atoms[i].sGetType()))
+      if(     vIsDonor[0][i])
       {
 	patDonor = &(_molMol1.Atoms[i]);
-	pmolDonor = &_molMol1;
-	patAcceptor = &(_molMol2.Atoms[j]);
+	pvParents = &vParents[0][i];
+	patAcceptor = vIsAcceptor[1][j] ? &(_molMol2.Atoms[j]) : NULL;
       }
-      else if(Textutils::bIsHydrogenDonor(_molMol2.Atoms[j].sGetType()))
+      else if(vIsDonor[1][j])
       {
 	patDonor = &(_molMol2.Atoms[j]);
-	pmolDonor = &_molMol2;
-	patAcceptor = &(_molMol1.Atoms[i]);
+	pvParents = &vParents[1][j];
+	patAcceptor = vIsAcceptor[0][i] ? &(_molMol1.Atoms[i]) : NULL;
       }
-      if(patAcceptor != NULL)
-	  if(!(Textutils::bIsHydrogenAcceptor(patAcceptor->sGetType()))) patAcceptor = NULL;
       
       // "People always told me: be careful what you do":
-      if(patDonor != NULL && patAcceptor != NULL && pmolDonor != NULL && patDonor != patAcceptor)
+      if(patDonor != NULL && patAcceptor != NULL && pvParents != NULL && patDonor != patAcceptor)
       {
 	// Now find the hydrogen's ``parent'' atom:
-	for(std::list<TBond>::iterator K = pmolDonor->Bonds.begin(); K != pmolDonor->Bonds.end(); ++K)
+	for(unsigned int kk = 0; kk < pvParents->size(); ++kk)
 	{
-	  TAtom *patParent = NULL;
-	  if(     K->patAtom1 == patDonor) patParent = K->patAtom2;
-	  else if(K->patAtom2 == patDonor) patParent = K->patAtom1;
-	    
-	  if(patParent != NULL)
+	  TAtom *patParent = (*pvParents)[kk];
 	  {
 	    THBond hbTemp(patParent, patDonor, patAcceptor);
 	    if(hbTemp.dCalcEnergy() < THBond::dThreshold)	// Criterion for an H-bond to exist.
@@ -658,11 +733,23 @@ bool TMolecule::bMakeHBondsExtern(TMolecule& _molMol1, TMolecule& _molMol2)
 bool TMolecule::bMakeSprings(TMolecule& _molMol1, TMolecule& _molMol2)
 {
   bool bRetVal = true;
+  if(TConsts::DistanceRestraintsDescriptors.empty()) return bRetVal;
+  
+  // Only atoms that fit at least one descriptor can ever form a spring: restrict the
+  // (otherwise all-pairs) search to them. Iteration order is the same as for the full search.
+  std::vector<unsigned int> Cand1, Cand2;
   for(unsigned int i = 0; i < _molMol1.Atoms.size(); ++i)
-    for(unsigned int j = 0; j < _molMol2.Atoms.size(); ++j)
+    for(unsigned int k = 0; k < TConsts::DistanceRestraintsDescriptors.size(); ++k)
+      if(TConsts::DistanceRestraintsDescriptors[k].bAtomFits(&(_molMol1.Atoms[i]))) {Cand1.push_back(i); break;}
+  for(unsigned int j = 0; j < _molMol2.Atoms.size(); ++j)
+    for(unsigned int k = 0; k < TConsts::DistanceRestraintsDescriptors.size(); ++k)
+      if(TConsts::DistanceRestraintsDescriptors[k].bAtomFits(&(_molMol2.Atoms[j]))) {Cand2.push_back(j); break;}
+  
+  for(unsigned int ii = 0; ii < Cand1.size(); ++ii)
+    for(unsigned int jj = 0; jj < Cand2.size(); ++jj)
     {
-      TAtom *pat1 = &(_molMol1.Atoms[i]),
-	    *pat2 = &(_molMol2.Atoms[j]);
+      TAtom *pat1 = &(_molMol1.Atoms[Cand1[ii]]),
+	    *pat2 = &(_molMol2.Atoms[Cand2[jj]]);
       if(pat1 == pat2) continue;
       for(unsigned int k = 0; k < TConsts::DistanceRestraintsDescriptors.size(); ++k)
       {
@@ -914,34 +1001,6 @@ bool TMolecule::bRecognizeAtoms()
 }
 
 //---------------------------------------------------------------------------------------------------
-void TMolecule::CalcBornRadii()
-{// At development stage - use at your own risk
-  for(unsigned int i = 0; i < Atoms.size(); ++i)
-    Atoms[i].dBornRadius = 1./Atoms[i].dGetvdWRadius();
-  
-  for(unsigned int i = 0; i < Atoms.size(); ++i)
-    for(unsigned int j = i; j < Atoms.size(); ++j)
-    {
-       double dAj       = Atoms[j].dGetvdWRadius(),		// van der Waals radius of j-th atom.
-	      dLen_SQR  = dDistance_SQR(Atoms[i], Atoms[j]),	// Square of distance between atoms i and j.
-	      dLen      = sqrt(dLen_SQR),			// Distance itsef from i to j.
-	      dVal;						// The correction being introduced.
-	      
-       if(Atoms[i].dGetvdWRadius() + dAj > dLen) // Overlap of spheres - some correction is needed (factor of 1/2).
-	 dVal = dAj/(4.*(dLen_SQR-dAj*dAj)) - 1./(8.*dLen)*log((dLen-dAj)/(dLen+dAj));
-       else					// No overlap - ordinary formulae apply.
-	 dVal = dAj/(2.*(dLen_SQR-dAj*dAj)) - 1./(4.*dLen)*log((dLen-dAj)/(dLen+dAj));
-
-       Atoms[i].dBornRadius -= dVal;
-       Atoms[j].dBornRadius -= dVal;
-    }
-
-  for(unsigned int i = 0; i < Atoms.size(); ++i)
-    if(TConsts::bIsNan(Atoms[i].dBornRadius) || Atoms[i].dBornRadius == 0.) 
-      Atoms[i].dBornRadius = Atoms[i].dGetvdWRadius();
-    else Atoms[i].dBornRadius = 1./Atoms[i].dBornRadius;
-}
-
 //---------------------------------------------------------------------------------------------------
 //---------------------------------------------------------------------------------------------------
 bool TMolecule::bRead(std::istream& _isIn)
@@ -1038,9 +1097,9 @@ unsigned int TMolecule::uGetNumberOfAtoms() const
   return Atoms.size();
 }
 //---------------------------------------------------------------------------------------------------
-unsigned int TMolecule::uGetNumberOfElectros()
+unsigned long long TMolecule::uGetNumberOfElectros()
 {
-  return Electros.size();
+  return ullNumElectros;
 }
 
 //---------------------------------------------------------------------------------------------------
@@ -1083,7 +1142,7 @@ int TMolecule::iFillMap(std::map<std::string, TAtom>& _ResPDBMap_, const std::st
   std::string sLine;
   
   std::ifstream ifsIn((TConsts::PDBDIR+_sResName+".pdb").c_str());
-  if(ifsIn != NULL)
+  if(!ifsIn.fail())
   {
     while(std::getline(ifsIn, sLine))	//read single line from PDB
     {
@@ -1120,7 +1179,7 @@ bool TMolecule::bCompleteResidue(std::vector<TAtom>& AtomsNew,
   bool bRetVal = true;
 
   std::ifstream ifsIn((TConsts::DIHEDDIR+sCurrentResName+".dihd").c_str());
-  if(ifsIn != NULL)
+  if(!ifsIn.fail())
   {
     std::string sDihLine;
     while(std::getline(ifsIn, sDihLine))
@@ -1580,243 +1639,3 @@ bool TMolecule::bImposeVienna(const std::string& _Vienna)
   return bRetVal;
 }
 
-//---------------------------------------------------------------------------------------------------
-void TMolecule::CalcCovalentGradients()
-{
-  for(std::list<TBond>::iterator I = Bonds.begin(); I != Bonds.end(); ++I)
-    I->CalcGradients();
-
-  for(std::list<TAngle>::iterator I = Angles.begin(); I != Angles.end(); ++I)
-    I->CalcGradients();
-
-  for(std::list<TDihedral>::iterator I = Dihedrals.begin(); I != Dihedrals.end(); ++I)
-    I->CalcGradients();
-  
-  for(std::list<TImproper>::iterator I = Impropers.begin(); I != Impropers.end(); ++I)
-    I->CalcGradients();
-
-  for(std::list<TPosRestr>::const_iterator I = PosRestrs.begin(), end = PosRestrs.end(); I != end; ++I)
-    I->CalcGradients();
-}
-
-//---------------------------------------------------------------------------------------------------
-bool TMolecule::bClearGradients()
-{
-  for(unsigned int i = 0; i < Atoms.size(); ++i)
-    Atoms[i].vecEnergyGradient = TVector(0., 0., 0.);  
-  return true;
-}
-
-//---------------------------------------------------------------------------------------------------
-double TMolecule::dCalcCovalentEnergy(double& _dMolEnergy_) const
-{
-  _dMolEnergy_ = dCalcBondsEnergy() + dCalcAnglesEnergy() + dCalcDihedralsEnergy() + dCalcImpropersEnergy();
-  return _dMolEnergy_ + dCalcPosRestrEnergy();
-}
-
-//---------------------------------------------------------------------------------------------------
-double TMolecule::dCalcBondsEnergy() const
-{
-  double dBondsEnergy  = 0.;
-  for(std::list<TBond>::const_iterator I = Bonds.begin(); I != Bonds.end(); ++I)
-    dBondsEnergy += I->dCalcEnergy();
-  return dBondsEnergy;
-}
-
-//---------------------------------------------------------------------------------------------------
-double TMolecule::dCalcAnglesEnergy() const
-{  
-  double dAnglesEnergy = 0.;
-  for(std::list<TAngle>::const_iterator I = Angles.begin(); I != Angles.end(); ++I)
-    dAnglesEnergy  += I->dCalcEnergy();
-  return dAnglesEnergy;
-}
-
-//---------------------------------------------------------------------------------------------------
-double TMolecule::dCalcDihedralsEnergy() const
-{
-  double dDihedsEnergy = 0.;
-  for(std::list<TDihedral>::const_iterator I = Dihedrals.begin(); I != Dihedrals.end(); ++I)
-  {
-    double dSingleDihedEnergy = I->dCalcEnergy();
-    dDihedsEnergy += (TConsts::bIsNan(dSingleDihedEnergy) ? 0. : dSingleDihedEnergy);	// Naiive protection against numerical instabilities.
-  }
-  return dDihedsEnergy;
-}
-
-//---------------------------------------------------------------------------------------------------
-double TMolecule::dCalcImpropersEnergy() const
-{
-  double dImprosEnergy = 0.;
-  for(std::list<TImproper>::const_iterator I = Impropers.begin(); I != Impropers.end(); ++I)
-  {
-    double dSingleImproEnergy = I->dCalcEnergy();
-    dImprosEnergy += (TConsts::bIsNan(dSingleImproEnergy) ? 0. : dSingleImproEnergy);
-  }
-  return dImprosEnergy;
-}
-
-//---------------------------------------------------------------------------------------------------
-double TMolecule::dCalcPosRestrEnergy() const
-{
-  double dPosRestrEnergy = 0.;
-  for(std::list<TPosRestr>::const_iterator I = PosRestrs.begin(), end = PosRestrs.end(); I != end; ++I)
-  {
-    double dSinglePREnergy = I->dCalcEnergy();
-    dPosRestrEnergy += (TConsts::bIsNan(dSinglePREnergy) ? 0. : dSinglePREnergy);
-  }
-  return dPosRestrEnergy;
-}
-
-//---------------------------------------------------------------------------------------------------
-void TMolecule::Shift(double _dFactor)
-{
-  for(unsigned int i = 0; i < Atoms.size(); ++i)
-    if(Atoms[i].dPosRestr > -1e-4) Atoms[i] += _dFactor*Atoms[i].vecEnergyGradient;
-}
-
-//---------------------------------------------------------------------------------------------------
-double TMolecule::dAllVectorsNorm()
-{
-  double dTotalNorm = 0.;	//Norm of the overall 3N-dimensional shift vector for given molecule
-  for(unsigned int i = 0; i < Atoms.size(); ++i)
-    dTotalNorm += Atoms[i].vecEnergyGradient.dLength_SQR();
-  return dTotalNorm;
-}
-
-//---------------------------------------------------------------------------------------------------
-bool TMolecule::bCalcNonbondGradients()
-{
-  for(std::list<TElectr>::const_iterator I = Electros.begin(), end = Electros.end(); I != end; ++I)
-    I->CalcGradients();
-
-  for(std::list<TLennard>::const_iterator I = Lennards.begin(), end = Lennards.end(); I != end; ++I)
-    I->CalcGradients();
-
-  for(std::list<THBond>::const_iterator I = HBonds.begin(), end = HBonds.end(); I != end; ++I)
-    I->CalcGradients();  
-  
-  for(std::list<TSpring>::const_iterator I = Springs.begin(), end = Springs.end(); I != end; ++I)
-    I->CalcGradients();  
-
-  for(std::list<TBasePair>::iterator I = BasePairs.begin(), end = BasePairs.end(); I != end; ++I)
-    I->CalcGradients();  // This one cannot be const-iterated.
-
-  return true;	// Unsupported yet.
-}
-
-//---------------------------------------------------------------------------------------------------
-#ifdef SEQUENTIAL
-  double TMolecule::dCalcNonbondEnergy(double& _dMolEnergy_)
-  {
-    double dMolEnergy = 0., dRestrEnergy = 0.;
-    
-    for(std::list<TElectr>::const_iterator I = Electros.begin(), end = Electros.end(); I != end; ++I)
-      dMolEnergy += I->dCalcEnergy();
-
-    for(std::list<TLennard>::const_iterator I = Lennards.begin(), end = Lennards.end(); I != end; ++I)
-      dMolEnergy += I->dCalcEnergy();
-    
-    for(std::list<THBond>::const_iterator I = HBonds.begin(), end = HBonds.end(); I != end; ++I)
-      dMolEnergy += I->dCalcEnergy();
-
-    for(std::list<TSpring>::const_iterator I = Springs.begin(), end = Springs.end(); I != end; ++I)
-      dRestrEnergy += I->dCalcEnergy();
-
-    for(std::list<TBasePair>::const_iterator I = BasePairs.begin(), end = BasePairs.end(); I != end; ++I)
-      dRestrEnergy += I->dCalcEnergy();
-
-    _dMolEnergy_ = dMolEnergy;
-    return dMolEnergy + dRestrEnergy;
-  }
-#endif /*SEQUENTIAL*/
-
-//---------------------------------------------------------------------------------------------------
-#ifndef SEQUENTIAL
-  double TMolecule::dCalcNonbondEnergyPARALLEL(double& _dMolEnergy_)
-  {
-    double dMolEnergy = 0., dRestrEnergy = 0.;
-    dElectrEnergyPARALLEL = 0.;
-    std::vector<pthread_t> Threads;
-    
-    if(TConsts::ELECTR && !Electros.empty() && TConsts::NUMTHREADS > 1)
-    {
-      Threads.resize(TConsts::NUMTHREADS-1);
-      bMakeIteratorsPARALLEL();
-      for(unsigned int j = 0u; j < Threads.size(); ++j)
-        pthread_create(&Threads[j], NULL, pvCalcIntervalEnergyPARALLEL, (void*) &IteratorsPARALLEL[j]);
-    }
-    else
-    {
-      for(std::list<TElectr>::const_iterator I = Electros.begin(), end = Electros.end(); I != end; ++I)
-        dElectrEnergyPARALLEL += I->dCalcEnergy();
-    }
-    
-    for(std::list<TLennard>::const_iterator I = Lennards.begin(), end = Lennards.end(); I != end; ++I)
-      dMolEnergy += I->dCalcEnergy();
-    
-    for(std::list<THBond>::const_iterator I = HBonds.begin(), end = HBonds.end(); I != end; ++I)
-      dMolEnergy += I->dCalcEnergy();
-
-    for(std::list<TSpring>::const_iterator I = Springs.begin(), end = Springs.end(); I != end; ++I)
-      dRestrEnergy += I->dCalcEnergy();
-
-    for(std::list<TBasePair>::const_iterator I = BasePairs.begin(), end = BasePairs.end(); I != end; ++I)
-      dRestrEnergy += I->dCalcEnergy();
-
-    
-    for(unsigned int j = 0u; j < Threads.size(); ++j)
-      pthread_join(Threads[j], NULL);
-    
-     dMolEnergy += dElectrEnergyPARALLEL;
-    _dMolEnergy_ = dMolEnergy;
-    
-    return dMolEnergy + dRestrEnergy;
-  }
-
-  //---------------------------------------------------------------------------------------------------
-  bool TMolecule::bMakeIteratorsPARALLEL()
-  {
-    static bool bDone = false;	// To avoid multiple calls.
-    if(bDone) return false;
-    
-    const unsigned int N = Electros.size();
-    const unsigned int iPerThread = double(N)/double(TConsts::NUMTHREADS-1);
-    
-    unsigned int j = 1u;
-    std::list<TElectr>::const_iterator itBegin = Electros.begin(), 
-				      itEnd   = Electros.begin();
-    do
-    {
-      ++j;
-      ++itEnd;
-      if(!(j%iPerThread))
-      {
-	IteratorsPARALLEL.push_back(std::make_pair(itBegin, itEnd));
-	itBegin = itEnd;
-      }
-    } while(j < N && itEnd != Electros.end());
-    
-    return bDone = true;
-  }
-
-  //---------------------------------------------------------------------------------------------------
-  void* TMolecule::pvCalcIntervalEnergyPARALLEL(void* arg)
-  {// arg is an argument of type std::pair<std::list<TElectr>::const_iterator, std::list<TElectr>::const_iterator>*
-  // that describes interval of Electros to be processed
-    std::list<TElectr>::const_iterator 
-      itBegin = ((std::pair<std::list<TElectr>::const_iterator, std::list<TElectr>::const_iterator>*)arg)->first, 
-      itEnd   = ((std::pair<std::list<TElectr>::const_iterator, std::list<TElectr>::const_iterator>*)arg)->second;
-    
-    double dIntervalEnergy = 0.;
-    for(std::list<TElectr>::const_iterator I = itBegin; I != itEnd; ++I)
-      dIntervalEnergy += I->dCalcEnergy();
-    
-    pthread_mutex_lock(&mutexPARALLEL);
-    dElectrEnergyPARALLEL += dIntervalEnergy;
-    pthread_mutex_unlock(&mutexPARALLEL);
-    
-    return NULL;
-  }
-#endif /*SEQUENTIAL*/
-//---------------------------------------------------------------------------------------------------

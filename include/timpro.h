@@ -7,6 +7,7 @@
 
 class TImproper
 {
+  friend class TSystem;
   public:
     TAtom * const patAtom1;
     TAtom * const patAtom2;

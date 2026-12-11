@@ -98,29 +98,45 @@ bool TAtom::bRecognizeType()  // upgraded by Sunandan on 30.05.2024
  *  The path of the file must be like: PROGRAMPATH/forcefield/PREPI/XYZ.dscr where XYZ is the residue name
  ******************************************************************************************************/
   bool bRetVal = false;
-  std::string sLine, sAtomType; 
-  std::ifstream ifsIn((TConsts::PREPDIR+sResidue+".dscr").c_str());
-  if (ifsIn.is_open()) 
+  
+  // Each *.dscr file is read only once: its nonempty lines are cached (with the corrected atom names).
+  static std::map<std::string, std::vector<std::pair<std::string, std::string> > > DscrCache;
+  const std::string sFileName = TConsts::PREPDIR+sResidue+".dscr";
+  std::map<std::string, std::vector<std::pair<std::string, std::string> > >::iterator C = DscrCache.find(sFileName);
+  if(C == DscrCache.end())
   {
-    while(std::getline(ifsIn, sLine))
+    std::vector<std::pair<std::string, std::string> > Lines;
+    std::string sLine;
+    std::ifstream ifsIn(sFileName.c_str());
+    if (ifsIn.is_open()) 
     {
-      if(sLine.length() > 0)
+      while(std::getline(ifsIn, sLine))
       {
-	std::istringstream issIn(sLine);
-	std::string sAtomNameTemp;
-	issIn >> sAtomNameTemp;
-	Textutils::bCorrectAtomName(sAtomNameTemp);
-
-	if(sAtomNameTemp == sName)
+	if(sLine.length() > 0)
 	{
-	  issIn >> sType >> dCharge >> vdWInfo.dR0 >> vdWInfo.dEpsilon;
-	  bRetVal = true;
-	  
-	  break;
+	  std::istringstream issIn(sLine);
+	  std::string sAtomNameTemp;
+	  issIn >> sAtomNameTemp;
+	  Textutils::bCorrectAtomName(sAtomNameTemp);
+	  Lines.push_back(std::make_pair(sAtomNameTemp, sLine));
 	}
       }
+      ifsIn.close();
     }
-    ifsIn.close();
+    C = DscrCache.insert(std::make_pair(sFileName, Lines)).first;
+  }
+  
+  for(unsigned int k = 0; k < C->second.size(); ++k)
+  {
+    if(C->second[k].first == sName)
+    {
+      std::istringstream issIn(C->second[k].second);
+      std::string sAtomNameTemp;
+      issIn >> sAtomNameTemp >> sType >> dCharge >> vdWInfo.dR0 >> vdWInfo.dEpsilon;
+      bRetVal = true;
+      
+      break;
+    }
   }
   
   return bRetVal;
@@ -345,7 +361,7 @@ void TAtom::SetName(std::string _sName)
 }
 
 //---------------------------------------------------------------------------------------------------
-std::string TAtom::sGetType() const
+const std::string& TAtom::sGetType() const
 {
   return sType;
 }

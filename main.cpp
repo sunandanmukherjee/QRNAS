@@ -26,7 +26,12 @@ int main(int iArgC, char* ppcArgV[])
       std::clog << "Number of molecules (chains) read: " << Molecules.size() << std::endl 
 		<< Textutils::pcBar1;
 
-      if(!Molecules.empty()) bMinimize();
+      if(!Molecules.empty()) 
+      {
+	System.bBuild(Molecules);	// Flat copy of the system, used for minimization.
+	SetNumThreads();
+	bMinimize();
+      }
       else std::cerr << "Warning: empty system, cannot proceed." << std::endl;
     }
   }
@@ -141,7 +146,7 @@ bool bReadPDB(const std::string& _sFileName)
   std::ifstream ifsIn(_sFileName.c_str());
   bool bRetVal = false;
   
-  if(ifsIn != NULL)
+  if(!ifsIn.fail())
   {
     TConsts::bDefaultDataInit();	
 
@@ -174,6 +179,7 @@ bool bWritePDB(const std::string& _sFileName)
 { // Return value is not supported here.
   bool bRetVal = true;
   std::clog << "Writing PDB file: " << _sFileName << " ...";
+  System.WriteBack();	// Current coordinates -> TAtom objects
   std::ofstream ofsOut(_sFileName.c_str());
   for(std::list<TMolecule>::iterator J = Molecules.begin(); J != Molecules.end(); ++J)
     if(!(J->bWrite(ofsOut))) bRetVal = false;
@@ -230,26 +236,7 @@ void MakeAllExternNonbonds()
 //---------------------------------------------------------------------------------------------------
 double dTotalEnergy(double& _dMolEnergy_)
 {// Returns total energy of the system.
-  double dMolNonbondEnergy, dMolCovalentEnergy = 0.;
-  
-  double dNonbondEnergy 
-  #ifdef SEQUENTIAL
-                          = TMolecule::dCalcNonbondEnergy(dMolNonbondEnergy);
-  #else
-                          = TMolecule::dCalcNonbondEnergyPARALLEL(dMolNonbondEnergy);
-  #endif
-  
-  double dCovalentEnergy = 0.;
-  
-  for(std::list<TMolecule>::iterator J = Molecules.begin(); J != Molecules.end(); ++J)
-  {
-    double dSingleMolCovalentEnergy;
-    dCovalentEnergy += J->dCalcCovalentEnergy(dSingleMolCovalentEnergy);
-    dMolCovalentEnergy += dSingleMolCovalentEnergy;
-  }
-  
-  _dMolEnergy_ = dMolNonbondEnergy + dMolCovalentEnergy ;
-  return dCovalentEnergy + dNonbondEnergy;
+  return System.dTotalEnergy(_dMolEnergy_);
 }
 
 //---------------------------------------------------------------------------------------------------
@@ -257,13 +244,7 @@ bool bMinimize()
 {
   for(unsigned int i = 1; i <= TConsts::NSTEPS; ++i)
   {
-    for(std::list<TMolecule>::iterator J = Molecules.begin(); J != Molecules.end(); ++J)
-    {
-      J->bClearGradients();
-      J->CalcCovalentGradients();
-      if(TConsts::USEBORN && TConsts::ELECTR) J->CalcBornRadii();
-    }
-    TMolecule::bCalcNonbondGradients();
+    System.CalcGradients();
     if(TConsts::BLOWGUARD) CalcAverageNorm();
 
     if(TConsts::TALKATIVE > 0) std::clog << "Performing minimization step: " << i << ". ";
@@ -334,16 +315,7 @@ double dGoldenMinimStep(double& _dMolEnergy_)
 //---------------------------------------------------------------------------------------------------
 void CalcAverageNorm()
 {// Average norm of vecEnergyGradient-s. Useful if too big steps must be avoided.
-  double dTotalNorm = 0;
-  unsigned int N = 0;
-  
-  for(std::list<TMolecule>::iterator J = Molecules.begin(); J != Molecules.end(); ++J)
-  {
-    dTotalNorm += J->dAllVectorsNorm();
-    N += J->uGetNumberOfAtoms();
-  }
-    
-  dAverageNorm = sqrt(dTotalNorm/double(N));	//The same norm, but now per single atom. (Average shift)
+  dAverageNorm = System.dAverageNorm();	// Norm of the 3N-dim. gradient, per single atom. (Average shift)
 }
 //---------------------------------------------------------------------------------------------------
 bool bShiftAllMolecules(double _dFactor)
@@ -356,8 +328,31 @@ bool bShiftAllMolecules(double _dFactor)
 
   if(TConsts::BLOWGUARD) _dFactor /= dAverageNorm;	//Rescaling - to avoid too big steps; (avg) max 1. angstr per atom
 
-  for(std::list<TMolecule>::iterator J = Molecules.begin(); J != Molecules.end(); ++J)
-    J->Shift(_dFactor);
+  System.Shift(_dFactor);
   
   return true;
+}
+//---------------------------------------------------------------------------------------------------
+void SetNumThreads()
+{
+#ifdef _OPENMP
+  unsigned int uThreads = TConsts::NUMTHREADS;
+  if(!uThreads)
+  {
+    if(std::getenv("OMP_NUM_THREADS")) uThreads = omp_get_max_threads();	// User's choice
+    else
+    {
+      /*******************************************************************************************
+       * Automatic: one thread per physical core (assuming 2 hardware threads per core, since
+       * hyperthreads do not help here), but not more than useful for the size of the system.
+       * The results do not depend on the number of threads.
+       *******************************************************************************************/
+      const unsigned int uCores = std::max(1, omp_get_num_procs()/2),
+			 uUseful = std::max(1u, System.uGetNumberOfAtoms()/32u);
+      uThreads = std::min(uCores, uUseful);
+    }
+  }
+  omp_set_num_threads(uThreads);
+  std::clog << "Number of parallel threads used: " << uThreads << std::endl;
+#endif
 }

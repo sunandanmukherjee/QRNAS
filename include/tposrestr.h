@@ -8,6 +8,7 @@
 
 class TPosRestr
 {
+  friend class TSystem;
   public:
     TAtom * const patAtom1;
     TPosRestr(TAtom* _patAtom1, double _dX0, double _dY0, double _dZ0, double _dKr):

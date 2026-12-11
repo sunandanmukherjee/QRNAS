@@ -3,8 +3,8 @@ Julek Stasiewicz 2012
 
 The command to build multiprocessor version of QRNA is:
   $ ./qrnamake parallel
-It should work only on POSIX-compatible systems.
-Single-core machines and non-POSIX users should build single-threaded version by typing:
+It needs a C++17 compiler with OpenMP support (e.g. g++).
+Single-core machines and compilers without OpenMP should build single-threaded version by typing:
   $ ./qrnamake sequential
 It should go quietly without warnings.
 

@@ -7,6 +7,7 @@
 
 class THBond
 {
+  friend class TSystem;
   friend class TBasePair;
   public:
     TAtom * const patParent;		// Parent atom (to whom hydrogen binds)

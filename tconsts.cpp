@@ -3,6 +3,10 @@
 
 #include <cstdlib>
 
+#ifdef _OPENMP
+  #include <omp.h>
+#endif
+
 
 namespace TConsts
 {
@@ -37,12 +41,7 @@ namespace TConsts
  * Default values for user-specifiable parameters follow.
  **************************************************************************/  
 
-  unsigned int NUMTHREADS   
-  #ifdef SEQUENTIAL
-                            = 1u;
-  #else
-                            = 4u;
-  #endif /*SEQUENTIAL*/
+  unsigned int NUMTHREADS   = 0u;		// 0 means: automatic (OMP_NUM_THREADS, or chosen from cores and system size)
 
   unsigned int NSTEPS       = 100000u;		// Max number of MM steps.
   unsigned int TALKATIVE    = 1u;
@@ -123,7 +122,7 @@ namespace TConsts
     bool bRetVal = false;
 
     std::ifstream ifsIn(_sFileName.c_str());
-    if(ifsIn != NULL)
+    if(!ifsIn.fail())
     {
       if(TALKATIVE > 0)
         std::clog << Textutils::pcBar2 << "Reading config file: " 
@@ -337,7 +336,7 @@ namespace TConsts
   {
     bool bRetVal = false;
     std::ifstream ifsIn(_sFileName.c_str());
-    if(ifsIn != NULL)
+    if(!ifsIn.fail())
     {
       if(TALKATIVE > 0)
         std::clog << Textutils::pcBar2 << "Reading pairwise restraints from file: " 
@@ -444,19 +443,12 @@ namespace TConsts
       SSCONSTR = false;
       std::cerr << "Warning: Cannot detect secondary structure with HBONDS = 0. Adjusted to SSCONSTR = 0." << std::endl;
     }
-    if(NUMTHREADS > 1 && !ELECTR)
-    {
-      NUMTHREADS = 1u;
-      std::cerr << "Warning: Currently only electrostatics can be parallelized (and you set ELECTR = 0). Adjusted to NUMTHREADS = 1." << std::endl;
-    }
-    #ifdef SEQUENTIAL
+    #ifndef _OPENMP
     if(NUMTHREADS > 1)
-    {
-      NUMTHREADS = 1u;
       std::cerr << "Warning: Non-parallel version of QRNA cannot spawn threads." << std::endl;
-    }
-    #endif /*SEQUENTIAL*/
-    if(NUMTHREADS >= uGetNumCores())
+    NUMTHREADS = 1u;
+    #endif /*_OPENMP*/
+    if(NUMTHREADS > uGetNumCores())
     {
       std::cerr << "Warning: More threads than cores available." << std::endl;
     }
@@ -482,7 +474,7 @@ namespace TConsts
 	        << "Anti-blow-up protection (BLOWGUARD): " << (BLOWGUARD ? "enabled" : "disabled") << std::endl
 	        << "Occupancy as positional restraint (POSRESTRAINTS): " << (POSRESTRAINTS ? "enabled" : "disabled") << std::endl
 	        << "Restraints description (RESTRFILE): " << (RESTRFILE == "" ? "none" : RESTRFILE) << std::endl
-	        << "Number of parallel threads: " << NUMTHREADS << std::endl;
+	        << "Number of parallel threads: " << (NUMTHREADS ? std::to_string(NUMTHREADS) : std::string("automatic")) << std::endl;
 		      
       std::clog << std::endl << Textutils::pcBar1;
     }
@@ -508,7 +500,7 @@ namespace TConsts
     std::string sLine;
     
     std::ifstream ifsIn(_sFileName.c_str());
-    if(ifsIn != NULL)
+    if(!ifsIn.fail())
     {
       while(std::getline(ifsIn, sLine))
       {
@@ -535,7 +527,7 @@ namespace TConsts
     std::string sLine;
     
     std::ifstream ifsIn(_sFileName.c_str());
-    if(ifsIn != NULL)
+    if(!ifsIn.fail())
     {
       _vanderWaalsData_.resize(AtomTypeNumbers.size());		//as many atoms in vdWData as many atom types
       while(std::getline(ifsIn, sLine))
@@ -571,7 +563,7 @@ namespace TConsts
     std::string sLine;
     
     std::ifstream ifsIn(_sFileName.c_str());
-    if(ifsIn != NULL)
+    if(!ifsIn.fail())
     {
       _BondsData_.resize(AtomTypeNumbers.size(), std::vector<BondParam>(AtomTypeNumbers.size()));	//resize BondsData to a square matrix of size N(AtomTypes)^2
       
@@ -611,7 +603,7 @@ namespace TConsts
     std::string sLine;
     
     std::ifstream ifsIn(_sFileName.c_str());
-    if(ifsIn != NULL)
+    if(!ifsIn.fail())
     {
       _AnglesData_.resize(AtomTypeNumbers.size());
       for(unsigned int i = 0; i < _AnglesData_.size(); ++i)
@@ -659,7 +651,7 @@ namespace TConsts
     std::string sLine;
     
     std::ifstream ifsIn(_sFileName.c_str());
-    if(ifsIn != NULL)
+    if(!ifsIn.fail())
     {
       _ImpropersData_.resize(AtomTypeNumbers.size());
       for(unsigned int i = 0; i < _ImpropersData_.size(); ++i)
@@ -744,7 +736,7 @@ namespace TConsts
     std::string sLine;
     
     std::ifstream ifsIn(_sFileName.c_str());
-    if(ifsIn != NULL)
+    if(!ifsIn.fail())
     {
       _DihedralsData_.resize(AtomTypeNumbers.size());
       

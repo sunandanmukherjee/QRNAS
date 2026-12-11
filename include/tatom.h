@@ -29,6 +29,7 @@ class TLennard;
 
 class TAtom
 {
+  friend class TSystem;
   private:
     double dX, dY, dZ;
     std::string sPDB_tag,	// All the crap from PDB.
@@ -82,7 +83,7 @@ class TAtom
     bool        bSetResName(std::string _sNewResName);   	// Setter for atom's residue name.
     std::string sGetName() const;				// Obvious
     void        SetName(std::string _sName);			// Obvious
-    std::string sGetType() const;				// ...
+    const std::string& sGetType() const;			// ...
     void 	 GetCoords(double& _dX_, double& _dY_, double& _dZ_) const;	// Writes atom's coords in the given references.
     double      dGetvdWRadius() const;
     std::string sGetPDB_tag() const;		      		// Getter for sPDB_tag.
